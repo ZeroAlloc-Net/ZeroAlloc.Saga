@@ -54,14 +54,15 @@
     <PackageVersion Include="ZeroAlloc.ORM.Generator" Version="2.17.3" />
   </ItemGroup>
 
-  <!-- EF Core follows the target framework: 10.0.x on net10.0 and 11.0.x on net11.0. Provider
-       packages such as Npgsql.EntityFrameworkCore.PostgreSQL 10.x require EF Core below 11, so a
-       consumer on net11.0 pairs EF Core 11 with the 11.x provider. -->
+  <!-- EF Core stays on the 10.0 line for net10.0 and net11.0 on purpose: moving net11.0 to EF Core 11
+       is a major-level change. A package floor of 11.0.0 would force every net11.0 consumer onto
+       EF Core 11, and provider packages such as Npgsql.EntityFrameworkCore.PostgreSQL 10.x require
+       EF Core below 11, so those consumers could no longer restore. A consumer can still use EF Core
+       11 on net11.0. The move waits for the next major, tracked in
+       https://github.com/ZeroAlloc-Net/ZeroAlloc.Saga/issues/350. -->
   <ItemGroup>
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.16" Condition="'$(TargetFramework)' != 'net11.0'" />
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="11.0.1" Condition="'$(TargetFramework)' == 'net11.0'" />
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" Condition="'$(TargetFramework)' != 'net11.0'" />
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="11.0.1" Condition="'$(TargetFramework)' == 'net11.0'" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>
