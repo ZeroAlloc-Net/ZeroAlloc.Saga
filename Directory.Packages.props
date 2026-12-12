@@ -6,6 +6,9 @@
          override the vulnerable native SQLite binary pulled in by EF Core Sqlite). -->
     <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
+  <!-- The .NET runtime packages (Microsoft.Extensions.*, EF Core, Microsoft.Data.Sqlite, System.*
+       from the runtime) come in two versions: 10.0.x for net10.0 and 11.0.x for net11.0. A library
+       that referenced 11.x on net10.0 would push every .NET 10 consumer onto the 11.x packages. -->
   <ItemGroup>
     <!-- Runtime deps -->
     <PackageVersion Include="ZeroAlloc.TestHelpers" Version="1.10.*" />
@@ -19,9 +22,12 @@
          6.7.3 is the first 6.x built against Roslyn 5.0, which every .NET 10 SDK loads. The float
          resolves to the newest 6.7.x on NuGet, and pack writes that version as the dependency. -->
     <PackageVersion Include="ZeroAlloc.Mediator.Generator" Version="6.7.*" />
-    <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="10.0.16" />
-    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.16" />
-    <PackageVersion Include="Microsoft.Extensions.Logging" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="10.0.16" Condition="'$(TargetFramework)' != 'net11.0'" />
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" Condition="'$(TargetFramework)' == 'net11.0'" />
+    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.16" Condition="'$(TargetFramework)' != 'net11.0'" />
+    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="11.0.1" Condition="'$(TargetFramework)' == 'net11.0'" />
+    <PackageVersion Include="Microsoft.Extensions.Logging" Version="10.0.16" Condition="'$(TargetFramework)' != 'net11.0'" />
+    <PackageVersion Include="Microsoft.Extensions.Logging" Version="11.0.1" Condition="'$(TargetFramework)' == 'net11.0'" />
 
     <!-- CVE-2025-6965 / GHSA-2m69-gcr7-jv3q: EF Core Sqlite pulls
          SQLitePCLRaw.lib.e_sqlite3 2.1.11 (bundles SQLite < 3.50.2). Pin the native
@@ -32,7 +38,8 @@
 
     <!-- EfCore backend deps -->
     <PackageVersion Include="ZeroAlloc.ValueObjects.EfCore" Version="2.4.*" />
-    <PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.1*" />
+    <PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.1*" Condition="'$(TargetFramework)' != 'net11.0'" />
+    <PackageVersion Include="Microsoft.Data.Sqlite" Version="11.0.*" Condition="'$(TargetFramework)' == 'net11.0'" />
     <PackageVersion Include="AdoNet.Async.Adapters" Version="2.0.0" />
     <PackageVersion Include="Testcontainers.MsSql" Version="4.17.0" />
     <PackageVersion Include="Microsoft.Data.SqlClient" Version="7.1.2" />
@@ -41,18 +48,20 @@
          into the SQL Server test fixtures. Transitive pinning lifts it to a patched version; only
          net10.0 test projects reference SqlClient, so no shipped package changes. Drop once
          SqlClient depends on a patched Pkcs. -->
-    <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
+    <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.16" Condition="'$(TargetFramework)' != 'net11.0'" />
+    <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="11.0.1" Condition="'$(TargetFramework)' == 'net11.0'" />
     <PackageVersion Include="ZeroAlloc.ORM" Version="2.17.3" />
     <PackageVersion Include="ZeroAlloc.ORM.Generator" Version="2.17.3" />
   </ItemGroup>
 
-  <!-- EF Core stays on the 10.0 line for net10.0 and net11.0 on purpose: a package floor of
-       11.0.0 would force every net11.0 consumer onto EF Core 11, and provider packages such as
-       Npgsql.EntityFrameworkCore.PostgreSQL 10.x require EF Core below 11. A consumer can still
-       use EF Core 11 on net11.0. ZeroAlloc-Net/ZeroAlloc.Saga#350 tracks testing against EF Core 11. -->
+  <!-- EF Core follows the target framework: 10.0.x on net10.0 and 11.0.x on net11.0. Provider
+       packages such as Npgsql.EntityFrameworkCore.PostgreSQL 10.x require EF Core below 11, so a
+       consumer on net11.0 pairs EF Core 11 with the 11.x provider. -->
   <ItemGroup>
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.16" />
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.16" Condition="'$(TargetFramework)' != 'net11.0'" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="11.0.1" Condition="'$(TargetFramework)' == 'net11.0'" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" Condition="'$(TargetFramework)' != 'net11.0'" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="11.0.1" Condition="'$(TargetFramework)' == 'net11.0'" />
   </ItemGroup>
 
   <ItemGroup>
@@ -62,9 +71,12 @@
     <PackageVersion Include="ZeroAlloc.Outbox.EfCore" Version="4.7.4" />
     <PackageVersion Include="ZeroAlloc.Outbox.Orm" Version="4.7.4" />
     <PackageVersion Include="ZeroAlloc.Serialisation" Version="2.11.2" />
-    <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.16" />
-    <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.16" />
-    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.16" Condition="'$(TargetFramework)' != 'net11.0'" />
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="11.0.1" Condition="'$(TargetFramework)' == 'net11.0'" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.16" Condition="'$(TargetFramework)' != 'net11.0'" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="11.0.1" Condition="'$(TargetFramework)' == 'net11.0'" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.16" Condition="'$(TargetFramework)' != 'net11.0'" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="11.0.1" Condition="'$(TargetFramework)' == 'net11.0'" />
 
     <!-- Resilience bridge deps -->
     <PackageVersion Include="ZeroAlloc.Resilience" Version="3.6.0" />
