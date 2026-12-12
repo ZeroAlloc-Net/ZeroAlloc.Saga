@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.0.4](https://github.com/ZeroAlloc-Net/ZeroAlloc.Saga/compare/ZeroAlloc.Saga-v5.0.3...ZeroAlloc.Saga-v5.0.4) (2026-12-12)
+
+
+### Bug Fixes
+
+* **deps:** split .NET runtime packages per target framework ([cc5b4cc](https://github.com/ZeroAlloc-Net/ZeroAlloc.Saga/commit/cc5b4cc03d7fb412cfdd10833a89e237f206886b))
+
 ## [5.0.3](https://github.com/ZeroAlloc-Net/ZeroAlloc.Saga/compare/ZeroAlloc.Saga-v5.0.2...ZeroAlloc.Saga-v5.0.3) (2026-11-28)
 
 
