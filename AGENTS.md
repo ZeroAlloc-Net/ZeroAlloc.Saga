@@ -5,6 +5,10 @@ generator emits the state machine, notification handlers and command dispatch. S
 ZeroAlloc.ORM and Redis, each with an optional outbox bridge, plus a resilience bridge. It ships as NuGet
 packages from one release-please component, so every package carries the same version.
 
+## Product-line standards
+
+This repository is part of a .NET product line. Read the [product-line standards](https://github.com/MarcelRoozekrans/product-line/blob/main/standards.md) before changing anything: they hold the rules for every product, including how to build (a failing test first, the cause before a fix, build and test output before calling work done) and what may appear in commits, pull requests and issues. Build sessions do not use superpowers. This file adds what is specific to this repository.
+
 ## Layout
 
 - `src/ZeroAlloc.Saga.Generator` targets `netstandard2.0` and is not packable. Its DLL is bundled into the
