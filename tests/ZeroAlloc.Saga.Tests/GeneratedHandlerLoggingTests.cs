@@ -65,7 +65,8 @@ public class GeneratedHandlerLoggingTests
     private const int BudgetAttempt = 360;
 
     // BudgetLifecycle, 1,368 B, is three attempts at 360 B (1,080 B) plus 288 B of the saga's own
-    // work: the new saga and its Fsm, the three step command records, and the in-memory store's
+    // work. The 288 B is the measured total minus the attempts, not itemised by measurement; it
+    // covers the new saga and its Fsm, the three step command records, and the in-memory store's
     // dictionary node for the key, added by the first event and removed by the last.
     private const int BudgetLifecycle = 1368;
 
