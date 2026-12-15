@@ -76,15 +76,24 @@ duplicate event whose store returns a pending task, where each call also boxes i
 machine and holds its own lock entry. The ORM and EF Core stores log through `LoggerMessage`
 delegates, so a disabled Debug level costs them nothing: 64 B less per load and save than before.
 
-The ratios in the table are against the duplicate-event path of the 2026-11-21 run. The benchmark
-class now also holds a hand-written handler for each path (lock, in-memory store, trigger, command
-dispatch, no scope and no logging) as the baseline of its category; ratios against it are not
-published until that run is made.
+The ratios in the table above are against the duplicate-event path of the 2026-11-21 run. The
+benchmark class also holds a hand-written handler for each path (lock, in-memory store, trigger,
+command dispatch, no scope and no logging) as the baseline of its category. The next table is that
+comparison.
 
-### Benchmarks to run
+Measured 2026-12-15 on an Intel Core i9-12900HK laptop (AC power, Windows 11, .NET 10.0.16,
+BenchmarkDotNet 0.15.8, 3 launches, out of process). Allocations are exact; speed is a same-run ratio
+of the generated handler to its hand-written baseline, with the lowest and highest of the three
+launches. Chat clients and a browser were open and the process was not pinned to cores.
 
-```bash
-dotnet run -c Release --project benchmarks/ZeroAlloc.Saga.Benchmarks -- --filter '*GeneratedHandlerBenchmarks*' --launchCount 3
-```
+| Path | Generated handler / hand-written | Launch range | Generated alloc | Hand-written alloc |
+|---|---:|---:|---:|---:|
+| Duplicate event | 2.79 | 2.63–3.14 | 360 B | 0 B |
+| Orphan compensation | 2.82 | 2.76–2.85 | 360 B | 0 B |
+| Full lifecycle | 2.20 | 1.94–2.33 | 1,368 B | 288 B |
+
+The hand-written lifecycle baseline is bimodal across launches (BenchmarkDotNet reports mValue 3.25),
+which is why that row's range is wide. The extra cost over the baseline is the per-attempt DI scope and
+the scoped dispatcher, the 360 B per attempt described above.
 
 There is no published head-to-head against another saga library yet.
