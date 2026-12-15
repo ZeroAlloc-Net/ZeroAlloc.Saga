@@ -33,6 +33,12 @@ public sealed class CommandLedger
 
     public CommandLedger(Func<object, Task>? onCommand = null) => _onCommand = onCommand;
 
+    /// <summary>
+    /// False makes <see cref="RecordAsync"/> drop each command. The allocation gates set it so
+    /// the list growth of a ledger does not count against the handler under test.
+    /// </summary>
+    public bool Recording { get; init; } = true;
+
     public IReadOnlyList<object> AllCommands { get { lock (_gate) return _all.ToArray(); } }
 
     public IReadOnlyList<T> CommandsOfType<T>()
@@ -48,7 +54,8 @@ public sealed class CommandLedger
 
     public async ValueTask RecordAsync(object cmd)
     {
-        lock (_gate) _all.Add(cmd);
+        if (Recording)
+            lock (_gate) _all.Add(cmd);
         if (_onCommand is not null)
             await _onCommand(cmd).ConfigureAwait(false);
     }

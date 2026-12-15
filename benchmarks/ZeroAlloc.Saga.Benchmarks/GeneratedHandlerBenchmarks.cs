@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using BenchmarkDotNet.Attributes;
+using BenchmarkDotNet.Configs;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
@@ -16,9 +17,13 @@ namespace ZeroAlloc.Saga.Benchmarks;
 /// log level disabled. Each operation includes what a handler attempt always costs: the key
 /// lock, the per-attempt DI scope and the store and dispatcher it resolves. The duplicate and
 /// orphan paths log and return, so a log call that allocates while disabled shows up there
-/// directly, #248.
+/// directly, #248. Each generated path has a hand-written counterpart in its category, marked
+/// as the baseline: the same lock, in-memory store, trigger and command dispatch with no DI
+/// scope and no logging, so a ratio reads as the generated handler against plain code.
 /// </summary>
 [MemoryDiagnoser]
+[GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
+[CategoriesColumn]
 public class GeneratedHandlerBenchmarks
 {
     private ServiceProvider _sp = null!;
@@ -28,7 +33,19 @@ public class GeneratedHandlerBenchmarks
     private INotificationHandler<PaymentDeclined> _declined = null!;
     private OrderPlaced _duplicate = null!;
     private PaymentDeclined _orphan = null!;
-    private int _nextKey;
+    private OrderPlaced _lifecyclePlaced = null!;
+    private StockReserved _lifecycleReserved = null!;
+    private PaymentCharged _lifecycleCharged = null!;
+
+    // The hand-written handlers' parts, resolved once.
+    private SagaLockManager<OrderId> _locks = null!;
+    private InMemorySagaStore<OrderSaga, OrderId> _store = null!;
+    private IMediator _mediator = null!;
+    private OrderPlaced _handWrittenPlaced = null!;
+    private StockReserved _handWrittenReserved = null!;
+    private PaymentCharged _handWrittenCharged = null!;
+    private OrderPlaced _handWrittenDuplicate = null!;
+    private PaymentDeclined _handWrittenOrphan = null!;
 
     [GlobalSetup]
     public void Setup()
@@ -55,27 +72,109 @@ public class GeneratedHandlerBenchmarks
 
         // No saga ever exists under this key, so PaymentDeclined for it is an orphan.
         _orphan = new PaymentDeclined(new OrderId(-2));
+
+        // One key for every lifecycle: the last step removes the saga, so the next run creates it
+        // again, and the events are built here so the measured body allocates only the library.
+        var lifecycleKey = new OrderId(-6);
+        _lifecyclePlaced = new OrderPlaced(lifecycleKey, 10m);
+        _lifecycleReserved = new StockReserved(lifecycleKey);
+        _lifecycleCharged = new PaymentCharged(lifecycleKey);
+
+        _locks = new SagaLockManager<OrderId>();
+        _store = new InMemorySagaStore<OrderSaga, OrderId>();
+        _mediator = _sp.GetRequiredService<IMediator>();
+        var handWrittenKey = new OrderId(-3);
+        _handWrittenPlaced = new OrderPlaced(handWrittenKey, 10m);
+        _handWrittenReserved = new StockReserved(handWrittenKey);
+        _handWrittenCharged = new PaymentCharged(handWrittenKey);
+        _handWrittenDuplicate = new OrderPlaced(new OrderId(-4), 10m);
+        _handWrittenOrphan = new PaymentDeclined(new OrderId(-5));
+        HandWrittenForward(_handWrittenDuplicate).AsTask().GetAwaiter().GetResult();
+    }
+
+    // Hand-written equivalents of the generated handlers: lock the key, load or create the saga
+    // from the in-memory store, fire the trigger, run the step, dispatch its command, save or
+    // remove. No DI scope and no log calls, since neither is needed for this store.
+    private async ValueTask HandWrittenForward(OrderPlaced e)
+    {
+        using var held = await _locks.AcquireAsync(e.OrderId, CancellationToken.None).ConfigureAwait(false);
+        var saga = await _store.LoadOrCreateAsync(e.OrderId, CancellationToken.None).ConfigureAwait(false);
+        if (!saga.Fsm.TryFire(OrderSagaFsm.Trigger.OrderPlaced))
+            return;
+        await _mediator.Send(saga.ReserveStock(e), CancellationToken.None).ConfigureAwait(false);
+        await _store.SaveAsync(e.OrderId, saga, CancellationToken.None).ConfigureAwait(false);
+    }
+
+    private async ValueTask HandWrittenReserved(StockReserved e)
+    {
+        using var held = await _locks.AcquireAsync(e.OrderId, CancellationToken.None).ConfigureAwait(false);
+        var saga = await _store.LoadOrCreateAsync(e.OrderId, CancellationToken.None).ConfigureAwait(false);
+        if (!saga.Fsm.TryFire(OrderSagaFsm.Trigger.StockReserved))
+            return;
+        await _mediator.Send(saga.ChargeCustomer(e), CancellationToken.None).ConfigureAwait(false);
+        await _store.SaveAsync(e.OrderId, saga, CancellationToken.None).ConfigureAwait(false);
+    }
+
+    private async ValueTask HandWrittenCharged(PaymentCharged e)
+    {
+        using var held = await _locks.AcquireAsync(e.OrderId, CancellationToken.None).ConfigureAwait(false);
+        var saga = await _store.LoadOrCreateAsync(e.OrderId, CancellationToken.None).ConfigureAwait(false);
+        if (!saga.Fsm.TryFire(OrderSagaFsm.Trigger.PaymentCharged))
+            return;
+        await _mediator.Send(saga.ShipOrder(e), CancellationToken.None).ConfigureAwait(false);
+        saga.Fsm.TryFire(OrderSagaFsm.Trigger.Complete);
+        await _store.RemoveAsync(e.OrderId, CancellationToken.None).ConfigureAwait(false);
+    }
+
+    private async ValueTask HandWrittenOrphan(PaymentDeclined e)
+    {
+        using var held = await _locks.AcquireAsync(e.OrderId, CancellationToken.None).ConfigureAwait(false);
+        var saga = await _store.TryLoadAsync(e.OrderId, CancellationToken.None).ConfigureAwait(false);
+        if (saga is null)
+            return;
     }
 
     [GlobalCleanup]
     public void Cleanup() => _sp.Dispose();
 
-    /// <summary>Forward step whose trigger the saga has already consumed; logs at Debug.</summary>
+    /// <summary>Hand-written duplicate-event path: lock, load, trigger fails, return.</summary>
     [Benchmark(Baseline = true)]
+    [BenchmarkCategory("Duplicate")]
+    public ValueTask HandWrittenDuplicateEvent() => HandWrittenForward(_handWrittenDuplicate);
+
+    /// <summary>Forward step whose trigger the saga has already consumed; logs at Debug.</summary>
+    [Benchmark]
+    [BenchmarkCategory("Duplicate")]
     public ValueTask DuplicateEvent() => _placed.Handle(_duplicate, CancellationToken.None);
+
+    /// <summary>Hand-written orphan path: lock, load finds nothing, return.</summary>
+    [Benchmark(Baseline = true)]
+    [BenchmarkCategory("Orphan")]
+    public ValueTask HandWrittenOrphanCompensation() => HandWrittenOrphan(_handWrittenOrphan);
 
     /// <summary>Compensation event with no saga to compensate; logs at Warning.</summary>
     [Benchmark]
+    [BenchmarkCategory("Orphan")]
     public ValueTask OrphanCompensation() => _declined.Handle(_orphan, CancellationToken.None);
+
+    /// <summary>Hand-written whole saga, same events and commands as <see cref="FullLifecycle"/>.</summary>
+    [Benchmark(Baseline = true)]
+    [BenchmarkCategory("Lifecycle")]
+    public async ValueTask HandWrittenLifecycle()
+    {
+        await HandWrittenForward(_handWrittenPlaced).ConfigureAwait(false);
+        await HandWrittenReserved(_handWrittenReserved).ConfigureAwait(false);
+        await HandWrittenCharged(_handWrittenCharged).ConfigureAwait(false);
+    }
 
     /// <summary>A whole saga: create, two saves, completion and removal, three dispatches.</summary>
     [Benchmark]
+    [BenchmarkCategory("Lifecycle")]
     public async ValueTask FullLifecycle()
     {
-        var key = new OrderId(Interlocked.Increment(ref _nextKey));
-        await _placed.Handle(new OrderPlaced(key, 10m), CancellationToken.None).ConfigureAwait(false);
-        await _reserved.Handle(new StockReserved(key), CancellationToken.None).ConfigureAwait(false);
-        await _charged.Handle(new PaymentCharged(key), CancellationToken.None).ConfigureAwait(false);
+        await _placed.Handle(_lifecyclePlaced, CancellationToken.None).ConfigureAwait(false);
+        await _reserved.Handle(_lifecycleReserved, CancellationToken.None).ConfigureAwait(false);
+        await _charged.Handle(_lifecycleCharged, CancellationToken.None).ConfigureAwait(false);
     }
 }
 

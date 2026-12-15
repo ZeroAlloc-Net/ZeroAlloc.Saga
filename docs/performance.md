@@ -53,14 +53,38 @@ lowest and highest of the three launches in brackets.
 |---|---|---:|---:|
 | `DuplicateEvent` | A forward step whose trigger the saga already consumed; logs at Debug and returns | 1.00 | 360 B |
 | `OrphanCompensation` | A compensation event with no saga to compensate; logs at Warning and returns | 0.99 (0.98–1.01) | 360 B |
-| `FullLifecycle` | A whole saga: create, two saves, completion and removal, three dispatches | 4.78 (4.58–4.89) | 1,456 B |
+| `FullLifecycle` | A whole saga: create, two saves, completion and removal, three dispatches | 4.78 (4.58–4.89) | 1,368 B |
 
 The 360 B on the two early-return paths is what every handler attempt costs: the per-attempt DI
-scope and the store and dispatcher it resolves. The key lock allocates nothing when no other
+scope (128 B) and the scoped dispatcher it resolves with the mediator it wraps (232 B); the
+in-memory store is a singleton and costs nothing. The key lock allocates nothing when no other
 handler holds the same key and a pooled lock entry is available for reuse; before 5.0 it cost 40 B per
 attempt (#250). The first acquire allocates a lock entry, and so does any acquire that finds the pool
 empty, for example when concurrent distinct keys use up the pooled entries. The pool keeps at most 64
 released entries. Both paths also log, so a log call
 that allocated while its level is disabled would show up in these two rows; see #248.
+
+`FullLifecycle` is three attempts at 360 B plus 288 B of the saga's own work: the saga and its
+`Fsm`, the three command records and the in-memory store's dictionary node. The figure was 1,456 B
+until the benchmark built its events and key inside the measured method; they are now built once in
+setup, so 1,368 B is the library alone.
+
+Every figure above is an exact budget asserted by `GeneratedHandlerLoggingTests`, with logging
+disabled, on net10.0 and net11.0: 360 B for a duplicate forward event, an orphan compensation event
+and a compensation event in the wrong state, 1,368 B for the three-step lifecycle, and 664 B for a
+duplicate event whose store returns a pending task, where each call also boxes its async state
+machine and holds its own lock entry. The ORM and EF Core stores log through `LoggerMessage`
+delegates, so a disabled Debug level costs them nothing: 64 B less per load and save than before.
+
+The ratios in the table are against the duplicate-event path of the 2026-11-21 run. The benchmark
+class now also holds a hand-written handler for each path (lock, in-memory store, trigger, command
+dispatch, no scope and no logging) as the baseline of its category; ratios against it are not
+published until that run is made.
+
+### Benchmarks to run
+
+```bash
+dotnet run -c Release --project benchmarks/ZeroAlloc.Saga.Benchmarks -- --filter '*GeneratedHandlerBenchmarks*' --launchCount 3
+```
 
 There is no published head-to-head against another saga library yet.
