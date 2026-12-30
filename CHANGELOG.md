@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.0.5](https://github.com/ZeroAlloc-Net/ZeroAlloc.Saga/compare/ZeroAlloc.Saga-v5.0.4...ZeroAlloc.Saga-v5.0.5) (2026-12-30)
+
+
+### Performance Improvements
+
+* log saga stores through LoggerMessage and pin exact handler budgets ([#403](https://github.com/ZeroAlloc-Net/ZeroAlloc.Saga/issues/403)) ([0888176](https://github.com/ZeroAlloc-Net/ZeroAlloc.Saga/commit/08881769b37875f9502ef6af811e6f9db0a85b58))
+
 ## [5.0.4](https://github.com/ZeroAlloc-Net/ZeroAlloc.Saga/compare/ZeroAlloc.Saga-v5.0.3...ZeroAlloc.Saga-v5.0.4) (2026-12-16)
 
 
