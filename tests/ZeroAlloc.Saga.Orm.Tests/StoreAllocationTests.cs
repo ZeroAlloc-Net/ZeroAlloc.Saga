@@ -15,6 +15,7 @@ namespace ZeroAlloc.Saga.Orm.Tests;
 /// on each load, create, insert, update and remove. Those calls must cost nothing when nobody
 /// listens: the template arguments are not boxed and no params array is built.
 /// </summary>
+[Collection(AllocationGateCollection.Name)]
 public sealed class StoreAllocationTests
 {
     private const int Iterations = 200;
@@ -34,14 +35,15 @@ public sealed class StoreAllocationTests
     {
         await using var fx = new SqliteFixture();
         await fx.MigrateAsync();
-        var connection = await fx.ConnectAsync();
+        await using var connection = await fx.ConnectAsync();
         await using var sp = BuildQuietProvider(connection);
         var store = sp.GetRequiredService<ISagaStore<OrderFulfillmentSaga, OrderId>>();
         var key = new OrderId(1);
         await store.SaveAsync(key, new OrderFulfillmentSaga(), default);
 
         await AllocationGate.AssertBudgetAsync(
-            BudgetLoad, Iterations, () => AsValueTask(store.LoadOrCreateAsync(key, default)),
+            BudgetLoad, toleranceBytesPerCall: 0, Iterations, AllocationGate.DefaultAsyncWarmup,
+            () => AsValueTask(store.LoadOrCreateAsync(key, default)),
             "OrmSagaStore.LoadOrCreateAsync, existing row, Debug disabled");
     }
 
@@ -50,7 +52,7 @@ public sealed class StoreAllocationTests
     {
         await using var fx = new SqliteFixture();
         await fx.MigrateAsync();
-        var connection = await fx.ConnectAsync();
+        await using var connection = await fx.ConnectAsync();
         await using var sp = BuildQuietProvider(connection);
         var store = sp.GetRequiredService<ISagaStore<OrderFulfillmentSaga, OrderId>>();
         var key = new OrderId(2);
@@ -58,7 +60,8 @@ public sealed class StoreAllocationTests
         await store.SaveAsync(key, saga, default);
 
         await AllocationGate.AssertBudgetAsync(
-            BudgetSave, Iterations, () => store.SaveAsync(key, saga, default),
+            BudgetSave, toleranceBytesPerCall: 0, Iterations, AllocationGate.DefaultAsyncWarmup,
+            () => store.SaveAsync(key, saga, default),
             "OrmSagaStore.SaveAsync, update, Debug disabled");
     }
 

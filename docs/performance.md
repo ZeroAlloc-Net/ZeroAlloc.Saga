@@ -71,9 +71,10 @@ setup, so 1,368 B is the library alone.
 
 Every figure above is an exact budget asserted by `GeneratedHandlerLoggingTests`, with logging
 disabled, on net10.0 and net11.0: 360 B for a duplicate forward event, an orphan compensation event
-and a compensation event in the wrong state, 1,368 B for the three-step lifecycle, and 664 B for a
-duplicate event whose store returns a pending task, where each call also boxes its async state
-machine and holds its own lock entry. The ORM and EF Core stores log through `LoggerMessage`
+and a compensation event in the wrong state, 1,368 B for the three-step lifecycle. A duplicate
+event whose store returns a pending task also boxes its async state machine: 616 B for one call
+from start to completion, and 664 B up to the suspension when every pending call holds its own lock
+entry. The ORM and EF Core stores log through `LoggerMessage`
 delegates, so a disabled Debug level costs them nothing: 64 B less per load and save than before.
 
 The ratios in the table above are against the duplicate-event path of the 2026-11-21 run. The

@@ -12,6 +12,7 @@ namespace ZeroAlloc.Saga.EfCore.Tests;
 /// Debug on each load, create, insert, update and remove. Those calls must cost nothing when
 /// nobody listens: the template arguments are not boxed and no params array is built.
 /// </summary>
+[Collection(AllocationGateCollection.Name)]
 public sealed class StoreAllocationTests
 {
     private const int Iterations = 200;
@@ -24,7 +25,8 @@ public sealed class StoreAllocationTests
         => GateAsync(
             new OrderId(1),
             (store, key, _) => AllocationGate.AssertBudgetAsync(
-                BudgetLoad, Iterations, async () => _ = await store.LoadOrCreateAsync(key, default).ConfigureAwait(false),
+                BudgetLoad, toleranceBytesPerCall: 0, Iterations, AllocationGate.DefaultAsyncWarmup,
+                async () => _ = await store.LoadOrCreateAsync(key, default).ConfigureAwait(false),
                 "EfCoreSagaStore.LoadOrCreateAsync, tracked row, Debug disabled"));
 
     [Fact]
@@ -32,7 +34,8 @@ public sealed class StoreAllocationTests
         => GateAsync(
             new OrderId(2),
             (store, key, saga) => AllocationGate.AssertBudgetAsync(
-                BudgetSave, Iterations, () => store.SaveAsync(key, saga, default),
+                BudgetSave, toleranceBytesPerCall: 0, Iterations, AllocationGate.DefaultAsyncWarmup,
+                () => store.SaveAsync(key, saga, default),
                 "EfCoreSagaStore.SaveAsync, update, Debug disabled"));
 
     // One saved row, tracked by the context, so both gates measure the steady state of a scope

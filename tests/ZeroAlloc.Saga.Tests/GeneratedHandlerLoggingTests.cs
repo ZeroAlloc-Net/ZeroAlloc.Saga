@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Threading.Tasks.Sources;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
@@ -20,6 +21,7 @@ namespace ZeroAlloc.Saga.Tests;
 /// nobody was listening. An enabled level must still produce the same entry as before: same
 /// level, event id, message template and structured values.
 /// </summary>
+[Collection(AllocationGateCollection.Name)]
 public class GeneratedHandlerLoggingTests
 {
     private const int Iterations = 1_000;
@@ -76,6 +78,11 @@ public class GeneratedHandlerLoggingTests
     private const int BudgetPending = 664;
     private const int PendingCalls = 100;
 
+    // BudgetSuspended, 616 B, is one whole call that suspends and then completes: BudgetAttempt plus
+    // 256 B that only a suspended call pays, not itemised, the boxed async state machine of Handle
+    // among it. Its key is the same every call, so the lock entry is reused.
+    private const int BudgetSuspended = 616;
+
     [Fact]
     public async Task Duplicate_Forward_Event_With_Debug_Disabled_Allocates_Exactly_The_Attempt()
     {
@@ -89,7 +96,8 @@ public class GeneratedHandlerLoggingTests
         var handler = sp.GetRequiredService<INotificationHandler<OrderPlaced>>();
 
         await AllocationGate.AssertBudgetAsync(
-            BudgetAttempt, Iterations, () => handler.Handle(evt, default),
+            BudgetAttempt, toleranceBytesPerCall: 0, Iterations, AllocationGate.DefaultAsyncWarmup,
+            () => handler.Handle(evt, default),
             "duplicate forward event, in-memory store, Debug disabled");
     }
 
@@ -101,7 +109,8 @@ public class GeneratedHandlerLoggingTests
         var handler = sp.GetRequiredService<INotificationHandler<PaymentDeclined>>();
 
         await AllocationGate.AssertBudgetAsync(
-            BudgetAttempt, Iterations, () => handler.Handle(evt, default),
+            BudgetAttempt, toleranceBytesPerCall: 0, Iterations, AllocationGate.DefaultAsyncWarmup,
+            () => handler.Handle(evt, default),
             "orphan compensation event, in-memory store, Warning disabled");
     }
 
@@ -117,7 +126,8 @@ public class GeneratedHandlerLoggingTests
         var handler = sp.GetRequiredService<INotificationHandler<PaymentDeclined>>();
 
         await AllocationGate.AssertBudgetAsync(
-            BudgetAttempt, Iterations, () => handler.Handle(evt, default),
+            BudgetAttempt, toleranceBytesPerCall: 0, Iterations, AllocationGate.DefaultAsyncWarmup,
+            () => handler.Handle(evt, default),
             "compensation event in wrong state, in-memory store, Debug disabled");
     }
 
@@ -137,7 +147,8 @@ public class GeneratedHandlerLoggingTests
         var chargedEvent = new PaymentCharged(key);
 
         await AllocationGate.AssertBudgetAsync(
-            BudgetLifecycle, Iterations, async () =>
+            BudgetLifecycle, toleranceBytesPerCall: 0, Iterations, AllocationGate.DefaultAsyncWarmup,
+            async () =>
             {
                 await placed.Handle(placedEvent, default).ConfigureAwait(false);
                 await reserved.Handle(reservedEvent, default).ConfigureAwait(false);
@@ -179,6 +190,34 @@ public class GeneratedHandlerLoggingTests
             await tasks[i];
     }
 
+    [Fact]
+    public async Task Suspended_Duplicate_Forward_Event_Allocates_Exactly_The_Budget_Through_Completion()
+    {
+        // The whole call: it suspends at the store, the store completes it, and the handler runs its
+        // duplicate path, releases the lock and disposes the scope before the task completes. The
+        // store's pending task is a reused IValueTaskSource, so it adds nothing, and it resumes the
+        // handler on the completing thread.
+        var store = new ReusablePendingStore();
+        await using var sp = BuildQuietHost(s => s.AddSingleton<ISagaStore<OrderFulfillmentSaga, OrderId>>(store));
+        var handler = sp.GetRequiredService<INotificationHandler<OrderPlaced>>();
+        var evt = new OrderPlaced(new OrderId(1), 10m);
+        var completedEarly = 0;
+
+        await AllocationGate.AssertBudgetAsync(
+            BudgetSuspended, toleranceBytesPerCall: 0, Iterations, AllocationGate.DefaultAsyncWarmup,
+            () =>
+            {
+                var task = handler.Handle(evt, default);
+                if (task.IsCompleted)
+                    completedEarly++;
+                store.Complete();
+                return task;
+            },
+            "duplicate forward event, suspended call through completion, Debug disabled");
+
+        Assert.Equal(0, completedEarly);
+    }
+
     private static int CountGateCalls()
     {
         var calls = 0;
@@ -204,6 +243,37 @@ public class GeneratedHandlerLoggingTests
         public ValueTask SaveAsync(OrderId key, OrderFulfillmentSaga saga, CancellationToken ct) => default;
 
         public ValueTask RemoveAsync(OrderId key, CancellationToken ct) => default;
+    }
+
+    // One load at a time, pending until Complete, without allocating.
+    private sealed class ReusablePendingStore : ISagaStore<OrderFulfillmentSaga, OrderId>, IValueTaskSource<OrderFulfillmentSaga>
+    {
+        private ManualResetValueTaskSourceCore<OrderFulfillmentSaga> _load;
+        private readonly OrderFulfillmentSaga _saga = new();
+
+        public ReusablePendingStore() => _saga.Fsm.TryFire(OrderFulfillmentSagaFsm.Trigger.OrderPlaced);
+
+        public void Complete() => _load.SetResult(_saga);
+
+        public ValueTask<OrderFulfillmentSaga> LoadOrCreateAsync(OrderId key, CancellationToken ct) => new(this, _load.Version);
+
+        public ValueTask<OrderFulfillmentSaga?> TryLoadAsync(OrderId key, CancellationToken ct) => throw new NotSupportedException();
+
+        public ValueTask SaveAsync(OrderId key, OrderFulfillmentSaga saga, CancellationToken ct) => default;
+
+        public ValueTask RemoveAsync(OrderId key, CancellationToken ct) => default;
+
+        public OrderFulfillmentSaga GetResult(short token)
+        {
+            var saga = _load.GetResult(token);
+            _load.Reset();
+            return saga;
+        }
+
+        public ValueTaskSourceStatus GetStatus(short token) => _load.GetStatus(token);
+
+        public void OnCompleted(Action<object?> continuation, object? state, short token, ValueTaskSourceOnCompletedFlags flags)
+            => _load.OnCompleted(continuation, state, token, flags);
     }
 
     [Fact]
