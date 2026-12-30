@@ -33,6 +33,24 @@ public sealed class EfCoreSagaStore<TSaga, TKey> : ISagaStore<TSaga, TKey>
 {
     private static readonly string s_sagaTypeKey = typeof(TSaga).FullName ?? typeof(TSaga).Name;
 
+    // Cached LoggerMessage delegates. A disabled Debug level returns before the key is boxed
+    // or a params array is built; these run on every load, save and remove. Level, event id 0
+    // and template match the former LogDebug calls.
+    private static readonly Action<ILogger, string, TKey, Exception?> s_logLoaded =
+        LoggerMessage.Define<string, TKey>(LogLevel.Debug, new EventId(0), "Saga {SagaType} loaded for key {Key}");
+    private static readonly Action<ILogger, string, TKey, Exception?> s_logCreated =
+        LoggerMessage.Define<string, TKey>(LogLevel.Debug, new EventId(0), "Saga {SagaType} created (no existing row) for key {Key}");
+    private static readonly Action<ILogger, string, TKey, Exception?> s_logInserting =
+        LoggerMessage.Define<string, TKey>(LogLevel.Debug, new EventId(0), "Inserting new saga row {SagaType}/{Key}");
+    private static readonly Action<ILogger, string, TKey, Exception?> s_logUpdating =
+        LoggerMessage.Define<string, TKey>(LogLevel.Debug, new EventId(0), "Updating saga row {SagaType}/{Key}");
+    private static readonly Action<ILogger, string, TKey, Exception?> s_logRemoving =
+        LoggerMessage.Define<string, TKey>(LogLevel.Debug, new EventId(0), "Removing saga row {SagaType}/{Key}");
+    private static readonly Action<ILogger, string, TKey, Exception?> s_logNoRowToRemove =
+        LoggerMessage.Define<string, TKey>(LogLevel.Debug, new EventId(0), "No saga row to remove for {SagaType}/{Key}");
+    private static readonly Action<ILogger, string, TKey, Exception?> s_logCreatedByOtherWriter =
+        LoggerMessage.Define<string, TKey>(LogLevel.Debug, new EventId(0), "Saga row {SagaType}/{Key} was created by another writer after this scope found none");
+
     private readonly DbContext _context;
     private readonly ILogger _log;
 
@@ -94,10 +112,10 @@ public sealed class EfCoreSagaStore<TSaga, TKey> : ISagaStore<TSaga, TKey>
         var existing = await TryLoadAsync(key, ct).ConfigureAwait(false);
         if (existing is not null)
         {
-            _log.LogDebug("Saga {SagaType} loaded for key {Key}", s_sagaTypeKey, key);
+            s_logLoaded(_log, s_sagaTypeKey, key, null);
             return existing;
         }
-        _log.LogDebug("Saga {SagaType} created (no existing row) for key {Key}", s_sagaTypeKey, key);
+        s_logCreated(_log, s_sagaTypeKey, key, null);
         return new TSaga();
     }
 
@@ -135,7 +153,7 @@ public sealed class EfCoreSagaStore<TSaga, TKey> : ISagaStore<TSaga, TKey>
             // A row another writer inserts before this commit collides on the
             // key, and CommitAsync reports that as a conflict once it has read
             // their row.
-            _log.LogDebug("Inserting new saga row {SagaType}/{Key}", s_sagaTypeKey, key);
+            s_logInserting(_log, s_sagaTypeKey, key, null);
         }
         else
         {
@@ -148,7 +166,7 @@ public sealed class EfCoreSagaStore<TSaga, TKey> : ISagaStore<TSaga, TKey>
             // writer changed the value underneath, surfacing as
             // DbUpdateConcurrencyException.
             entity.RowVersion = Guid.NewGuid().ToByteArray();
-            _log.LogDebug("Updating saga row {SagaType}/{Key}", s_sagaTypeKey, key);
+            s_logUpdating(_log, s_sagaTypeKey, key, null);
         }
 
         await CommitAsync(key, inserting: entity is null, ct).ConfigureAwait(false);
@@ -180,11 +198,11 @@ public sealed class EfCoreSagaStore<TSaga, TKey> : ISagaStore<TSaga, TKey>
         if (entity is not null)
         {
             _context.Set<SagaInstanceEntity>().Remove(entity);
-            _log.LogDebug("Removing saga row {SagaType}/{Key}", s_sagaTypeKey, key);
+            s_logRemoving(_log, s_sagaTypeKey, key, null);
         }
         else
         {
-            _log.LogDebug("No saga row to remove for {SagaType}/{Key}", s_sagaTypeKey, key);
+            s_logNoRowToRemove(_log, s_sagaTypeKey, key, null);
         }
 
         await CommitAsync(key, inserting: false, ct).ConfigureAwait(false);
@@ -204,9 +222,7 @@ public sealed class EfCoreSagaStore<TSaga, TKey> : ISagaStore<TSaga, TKey>
             return;
 
         var correlationKey = key.ToString() ?? string.Empty;
-        _log.LogDebug(
-            "Saga row {SagaType}/{Key} was created by another writer after this scope found none",
-            s_sagaTypeKey, key);
+        s_logCreatedByOtherWriter(_log, s_sagaTypeKey, key, null);
         throw new EfCoreSagaConcurrencyException(
             s_sagaTypeKey,
             correlationKey,

@@ -41,6 +41,24 @@ public sealed class OrmSagaStore<TSaga, TKey> : ISagaStore<TSaga, TKey>
 {
     private static readonly string s_sagaTypeKey = typeof(TSaga).FullName ?? typeof(TSaga).Name;
 
+    // Cached LoggerMessage delegates. A disabled Debug level returns before the key is boxed
+    // or a params array is built; these run on every load, save and remove. Level, event id 0
+    // and template match the former LogDebug calls.
+    private static readonly Action<ILogger, string, TKey, Exception?> s_logLoaded =
+        LoggerMessage.Define<string, TKey>(LogLevel.Debug, new EventId(0), "Saga {SagaType} loaded for key {Key}");
+    private static readonly Action<ILogger, string, TKey, Exception?> s_logCreated =
+        LoggerMessage.Define<string, TKey>(LogLevel.Debug, new EventId(0), "Saga {SagaType} created (no existing row) for key {Key}");
+    private static readonly Action<ILogger, string, TKey, Exception?> s_logInserting =
+        LoggerMessage.Define<string, TKey>(LogLevel.Debug, new EventId(0), "Inserting new saga row {SagaType}/{Key}");
+    private static readonly Action<ILogger, string, TKey, Exception?> s_logUpdating =
+        LoggerMessage.Define<string, TKey>(LogLevel.Debug, new EventId(0), "Updating saga row {SagaType}/{Key}");
+    private static readonly Action<ILogger, string, TKey, Exception?> s_logRemoving =
+        LoggerMessage.Define<string, TKey>(LogLevel.Debug, new EventId(0), "Removing saga row {SagaType}/{Key}");
+    private static readonly Action<ILogger, string, TKey, Exception?> s_logNoRowToRemove =
+        LoggerMessage.Define<string, TKey>(LogLevel.Debug, new EventId(0), "No saga row to remove for {SagaType}/{Key}");
+    private static readonly Action<ILogger, int, string, TKey, Exception?> s_logRemovedWithoutLoad =
+        LoggerMessage.Define<int, string, TKey>(LogLevel.Debug, new EventId(0), "Removing {Affected} row(s) for saga {SagaType}/{Key} without a prior load");
+
     private readonly SagaInstanceRepository _repo;
     private readonly IOrmSagaTransactionContributor[] _contributors;
     private readonly ILogger _log;
@@ -121,11 +139,11 @@ public sealed class OrmSagaStore<TSaga, TKey> : ISagaStore<TSaga, TKey>
         var existing = await TryLoadAsync(key, ct).ConfigureAwait(false);
         if (existing is not null)
         {
-            _log.LogDebug("Saga {SagaType} loaded for key {Key}", s_sagaTypeKey, key);
+            s_logLoaded(_log, s_sagaTypeKey, key, null);
             return existing;
         }
 
-        _log.LogDebug("Saga {SagaType} created (no existing row) for key {Key}", s_sagaTypeKey, key);
+        s_logCreated(_log, s_sagaTypeKey, key, null);
         return new TSaga();
     }
 
@@ -214,7 +232,7 @@ public sealed class OrmSagaStore<TSaga, TKey> : ISagaStore<TSaga, TKey>
     {
         if (expectedRowVersion is null)
         {
-            _log.LogDebug("Inserting new saga row {SagaType}/{Key}", s_sagaTypeKey, key);
+            s_logInserting(_log, s_sagaTypeKey, key, null);
             // A primary-key violation from losing the insert race surfaces as
             // a provider-specific DbException. SaveAsync tells it apart from a
             // genuine fault by reading the row after rolling back.
@@ -224,7 +242,7 @@ public sealed class OrmSagaStore<TSaga, TKey> : ISagaStore<TSaga, TKey>
             return;
         }
 
-        _log.LogDebug("Updating saga row {SagaType}/{Key}", s_sagaTypeKey, key);
+        s_logUpdating(_log, s_sagaTypeKey, key, null);
         var affected = await _repo.UpdateAsync(
             s_sagaTypeKey, correlationKey, newState, newFsmState,
             newRowVersion, expectedRowVersion, now, tx, ct).ConfigureAwait(false);
@@ -309,9 +327,7 @@ public sealed class OrmSagaStore<TSaga, TKey> : ISagaStore<TSaga, TKey>
         if (!loaded)
         {
             var deleted = await _repo.DeleteAsync(s_sagaTypeKey, correlationKey, tx, ct).ConfigureAwait(false);
-            _log.LogDebug(
-                "Removing {Affected} row(s) for saga {SagaType}/{Key} without a prior load",
-                deleted, s_sagaTypeKey, key);
+            s_logRemovedWithoutLoad(_log, deleted, s_sagaTypeKey, key, null);
             return;
         }
 
@@ -325,7 +341,7 @@ public sealed class OrmSagaStore<TSaga, TKey> : ISagaStore<TSaga, TKey>
                 throw new OrmSagaConcurrencyException(s_sagaTypeKey, correlationKey);
             }
 
-            _log.LogDebug("No saga row to remove for {SagaType}/{Key}", s_sagaTypeKey, key);
+            s_logNoRowToRemove(_log, s_sagaTypeKey, key, null);
             return;
         }
 
@@ -338,7 +354,7 @@ public sealed class OrmSagaStore<TSaga, TKey> : ISagaStore<TSaga, TKey>
             throw new OrmSagaConcurrencyException(s_sagaTypeKey, correlationKey);
         }
 
-        _log.LogDebug("Removing saga row {SagaType}/{Key}", s_sagaTypeKey, key);
+        s_logRemoving(_log, s_sagaTypeKey, key, null);
     }
 
     // Reads the row outside the rolled-back transaction. Provider-agnostic: no
